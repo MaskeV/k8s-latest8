@@ -11,9 +11,9 @@ import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.json.JsonData;
-import com.apmosys.kubernetes.repository.AlertRepository;
 import com.apmosys.kubernetes.util.CommonUtils;
 import com.apmosys.kubernetes.util.ServiceResponse;
+import com.apmosys.kubernetes.service.AlertTriggerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -28,6 +28,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+
 import static com.apmosys.kubernetes.util.EsQueryService.*;
 
 @Service
@@ -35,7 +36,7 @@ import static com.apmosys.kubernetes.util.EsQueryService.*;
 public class ClusterInventoryService {
 
     private final ElasticsearchClient client;
-    private final AlertRepository alertRepository;
+    private final AlertTriggerService alertTriggerService;
     private final ClusterResolver clusterResolver;
     private final K8sCountService countService;
 
@@ -104,7 +105,7 @@ public class ClusterInventoryService {
         // alerts are read for every requested application, so an application without nodes still shows its alerts
         Set<String> alertNames = new HashSet<>(lastSeenByCluster.keySet());
         requestedApps.forEach(app -> alertNames.add(app.name()));
-        Map<String, Map<String, Long>> openAlerts = alertRepository.getOpenAlertSeverityCounts(alertNames);
+        Map<String, Map<String, Long>> openAlerts = alertTriggerService.getOpenAlertSeverityCounts(alertNames);
 
         // nodes, usage and pressure: one query per cluster, all started together
         Map<String, CompletableFuture<Map<String, Object>>> tasks = new LinkedHashMap<>();

@@ -7,7 +7,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.Session;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.apmosys.kubernetes.repository.ApplicationMasterRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,12 +19,6 @@ import java.util.*;
 public class ClusterResolver {
 
     private static final long TTL_MS = 60_000;
-    private static final String SQL =
-            "SELECT a.application_name, n.nodename, n.hostname "
-                    + "FROM application_master a JOIN NodeMetadata n ON n.app_id = a.app_id "
-                    + "WHERE a.application_type = 'AKS' AND a.is_active = 'Y' "
-                    + "ORDER BY a.application_name, n.nodename";
-
     private record NodeRef(String nodeName, String hostName) {
     }
 
@@ -35,7 +29,7 @@ public class ClusterResolver {
     public record ClusterApp(int appId, String name, String type, List<String> hosts, int nodeCount) {
     }
 
-    private final JdbcTemplate jdbc;
+    private final ApplicationMasterRepository applicationRepository;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -121,11 +115,19 @@ public class ClusterResolver {
         }
         synchronized (this) {
             if (cache.isEmpty() || System.currentTimeMillis() - loadedAt >= TTL_MS) {
+                // Entities only, no SQL: every application with its nodes (fetched by the repository's entity graph).
+                // An application without nodes is left out, as before. No application_type filter: the type is
+                // "KUBERNETES" now and only NodeMetadata rows make an application a cluster.
                 Map<String, List<NodeRef>> loaded = new LinkedHashMap<>();
-                jdbc.query(SQL, rs -> {
-                    loaded.computeIfAbsent(rs.getString("application_name"), k -> new ArrayList<>())
-                            .add(new NodeRef(rs.getString("nodename"), rs.getString("hostname")));
-                });
+                applicationRepository.findAll().stream()
+                        .filter(app -> app.getApplicationName() != null && app.getNodes() != null
+                                && !app.getNodes().isEmpty())
+                        .sorted(Comparator.comparing(ApplicationMaster::getApplicationName))
+                        .forEach(app -> app.getNodes().stream()
+                                .sorted(Comparator.comparing(NodeMetadata::getNodeName,
+                                        Comparator.nullsLast(Comparator.naturalOrder())))
+                                .forEach(n -> loaded.computeIfAbsent(app.getApplicationName(), k -> new ArrayList<>())
+                                        .add(new NodeRef(n.getNodeName(), n.getHostName()))));
                 cache = loaded;
                 loadedAt = System.currentTimeMillis();
             }
