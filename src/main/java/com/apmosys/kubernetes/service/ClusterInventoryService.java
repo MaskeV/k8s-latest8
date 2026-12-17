@@ -13,7 +13,6 @@ import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.json.JsonData;
 import com.apmosys.kubernetes.util.CommonUtils;
 import com.apmosys.kubernetes.util.ServiceResponse;
-import com.apmosys.kubernetes.service.AlertTriggerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -57,6 +56,8 @@ public class ClusterInventoryService {
 
     private static final String DS_STATE_NODE = "kubernetes.state_node";
     private static final String DS_NODE = "kubernetes.node";
+    /** Status of an application that has no nodes or sent no telemetry: neither Healthy nor Issues. */
+    private static final String STATUS_NO_DATA = "No data";
     /** Runs the node / usage query of every cluster side by side. */
     private static final ExecutorService QUERY_POOL = Executors.newFixedThreadPool(8);
 
@@ -337,7 +338,8 @@ public class ClusterInventoryService {
     /**
      * Row for an application that has no nodes, or whose nodes sent no telemetry in the window. It has the same
      * keys as a normal row (the summary and the frontend read all of them), with zero counts and no usage.
-     * It is "Issues", never "Healthy", because nothing is known about it; statusReasons says why.
+     * Its status is "No data" (not "Healthy" and not "Issues"): nothing is known about it, so it is not judged;
+     * statusReasons says why.
      */
     private Map<String, Object> buildEmptyClusterRow(ClusterResolver.ClusterApp app, Map<String, Long> alerts) {
         boolean noNodes = app.nodeCount() == 0;
@@ -351,7 +353,7 @@ public class ClusterInventoryService {
         row.put("appId", app.appId());
         row.put("meta", noNodes ? "No nodes" : "No telemetry");
         row.put("environment", null);
-        row.put("status", "Issues");
+        row.put("status", STATUS_NO_DATA);
         row.put("statusReasons", List.of(reason));
         row.put("provider", "Unknown");
         row.put("providerIcon", "generic");
@@ -383,6 +385,7 @@ public class ClusterInventoryService {
 
     private Map<String, Object> buildSummary(List<Map<String, Object>> clusters) {
         long healthy = clusters.stream().filter(c -> "Healthy".equals(c.get("status"))).count();
+        long noData = clusters.stream().filter(c -> STATUS_NO_DATA.equals(c.get("status"))).count();
         long nodes = clusters.stream().mapToLong(c -> ((Number) c.get("nodes")).longValue()).sum();
         long pods = clusters.stream().mapToLong(c -> ((Number) c.get("pods")).longValue()).sum();
         long cpu = 0, mem = 0, disk = 0, anyPressure = 0, stale = 0;
@@ -398,7 +401,8 @@ public class ClusterInventoryService {
         return mapOf(
                 "totalClusters", clusters.size(),
                 "healthyClusters", healthy,
-                "issueClusters", clusters.size() - healthy,
+                "issueClusters", clusters.size() - healthy - noData,
+                "noDataClusters", noData,
                 "totalNodes", nodes,
                 "totalPods", pods,
                 "resourcePressureClusters", anyPressure,
